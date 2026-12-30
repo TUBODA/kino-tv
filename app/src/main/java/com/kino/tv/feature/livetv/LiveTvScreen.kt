@@ -57,6 +57,7 @@ import java.time.format.DateTimeFormatter
  * Displays live program details at top, channel rows with proportional program timeline blocks,
  * and instant tuning into CinemaPlayerScreen.
  */
+@OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class)
 @Composable
 fun LiveTvScreen(
     session: KinoSession,
@@ -179,43 +180,51 @@ fun LiveTvScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     // Left Channel Identifier Plate
-                    var chFocused by remember { mutableStateOf(false) }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    com.kino.tv.core.designsystem.components.KinoTvSurface(
+                        onClick = { onTuneChannel(channel) },
                         modifier = Modifier
                             .width(196.dp)
                             .height(74.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (chFocused) KinoPalette.FocusSurface else KinoPalette.Surface1)
-                            .border(1.dp, if (chFocused) KinoPalette.FocusSurface else KinoPalette.HairlineSubtle, RoundedCornerShape(8.dp))
                             .onFocusChanged {
-                                chFocused = it.isFocused
                                 if (it.isFocused) {
                                     focusedChannel = channel
                                     focusedProgram = programs.firstOrNull()
                                 }
-                            }
-                            .clickable { onTuneChannel(channel) }
-                            .focusable()
-                            .padding(horizontal = 14.dp)
+                            },
+                        shape = RoundedCornerShape(8.dp),
+                        containerColor = KinoPalette.Surface1,
+                        focusedContainerColor = KinoPalette.FocusSurface,
+                        contentColor = KinoPalette.InkPrimary,
+                        focusedContentColor = KinoPalette.OnFocusSurface,
+                        borderColor = KinoPalette.HairlineSubtle,
+                        focusedBorderColor = KinoPalette.FocusSurface,
+                        borderWidth = 1.dp,
+                        focusedBorderWidth = 2.dp,
+                        focusedScale = 1.02f
                     ) {
-                        Text(
-                            text = channel.channelNumber ?: "—",
-                            style = KinoTheme.typography.techSpec.copy(
-                                fontSize = 13.sp,
-                                color = if (chFocused) KinoPalette.OnFocusSurface else KinoPalette.Brass
-                            ),
-                            modifier = Modifier.width(38.dp)
-                        )
-                        Text(
-                            text = channel.name,
-                            style = KinoTheme.typography.titleCard.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (chFocused) KinoPalette.OnFocusSurface else KinoPalette.InkPrimary
-                            ),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        val fg = androidx.tv.material3.LocalContentColor.current
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp)
+                        ) {
+                            Text(
+                                text = channel.channelNumber ?: "—",
+                                style = KinoTheme.typography.techSpec.copy(
+                                    fontSize = 13.sp,
+                                    color = if (fg == KinoPalette.OnFocusSurface) fg else KinoPalette.Brass
+                                ),
+                                modifier = Modifier.width(38.dp)
+                            )
+                            Text(
+                                text = channel.name,
+                                style = KinoTheme.typography.titleCard.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = fg
+                                ),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
 
                     // Horizontal EPG Program Timeline Blocks
@@ -273,7 +282,7 @@ fun LiveTvScreen(
                         items(data.recordings, key = { it.id }) { rec ->
                             KinoWideCard(
                                 item = rec,
-                                imageUrl = repository.resolveImageUrl(session, rec, "Primary", 640),
+                                imageUrl = repository.resolveImageUrl(session, rec, "Primary", 480),
                                 onClick = { onPlayRecording(rec) }
                             )
                         }
@@ -284,6 +293,7 @@ fun LiveTvScreen(
     }
 }
 
+@OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class)
 @Composable
 private fun EpgProgramBlock(
     title: String,
@@ -293,61 +303,49 @@ private fun EpgProgramBlock(
     onFocused: () -> Unit,
     onClick: () -> Unit
 ) {
-    var focused by remember { mutableStateOf(false) }
-    Column(
-        verticalArrangement = Arrangement.SpaceBetween,
+    com.kino.tv.core.designsystem.components.KinoTvSurface(
+        onClick = onClick,
         modifier = Modifier
             .width(widthDp.dp)
             .height(74.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(
-                when {
-                    focused -> KinoPalette.FocusSurface
-                    isLiveNow -> KinoPalette.Surface2
-                    else -> KinoPalette.Surface1
-                }
-            )
-            .border(
-                width = 1.dp,
-                color = when {
-                    focused -> KinoPalette.FocusSurface
-                    isLiveNow -> KinoPalette.BrassBorder
-                    else -> KinoPalette.HairlineSubtle
-                },
-                shape = RoundedCornerShape(8.dp)
-            )
-            .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused) onFocused()
-            }
-            .clickable(onClick = onClick)
-            .focusable()
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .onFocusChanged { if (it.isFocused) onFocused() },
+        shape = RoundedCornerShape(8.dp),
+        containerColor = if (isLiveNow) KinoPalette.Surface2 else KinoPalette.Surface1,
+        focusedContainerColor = KinoPalette.FocusSurface,
+        contentColor = KinoPalette.InkPrimary,
+        focusedContentColor = KinoPalette.OnFocusSurface,
+        borderColor = if (isLiveNow) KinoPalette.BrassBorder else KinoPalette.HairlineSubtle,
+        focusedBorderColor = KinoPalette.FocusSurface,
+        borderWidth = 1.dp,
+        focusedBorderWidth = 2.dp,
+        focusedScale = 1.02f
     ) {
-        Text(
-            text = title,
-            style = KinoTheme.typography.titleCard.copy(
-                color = if (focused) KinoPalette.OnFocusSurface else KinoPalette.InkPrimary
-            ),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (isLiveNow) {
-                Box(
-                    modifier = Modifier
-                        .width(14.dp)
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(if (focused) KinoPalette.OnFocusSurface else KinoPalette.Brass)
+        val fg = androidx.tv.material3.LocalContentColor.current
+        Column(
+            verticalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+            Text(
+                text = title,
+                style = KinoTheme.typography.titleCard.copy(color = fg),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (isLiveNow) {
+                    Box(
+                        modifier = Modifier
+                            .width(14.dp)
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(if (fg == KinoPalette.OnFocusSurface) fg else KinoPalette.Brass)
+                    )
+                }
+                Text(
+                    text = timeRange,
+                    style = KinoTheme.typography.techSpec.copy(color = fg.copy(alpha = 0.72f))
                 )
             }
-            Text(
-                text = timeRange,
-                style = KinoTheme.typography.techSpec.copy(
-                    color = if (focused) KinoPalette.OnFocusSurface.copy(alpha = 0.72f) else KinoPalette.InkMuted
-                )
-            )
         }
     }
 }

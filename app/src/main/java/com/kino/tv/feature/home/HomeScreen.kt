@@ -1,6 +1,7 @@
 package com.kino.tv.feature.home
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,18 +16,22 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,7 +45,7 @@ import com.kino.tv.core.designsystem.components.KinoPillButton
 import com.kino.tv.core.designsystem.components.KinoPosterCard
 import com.kino.tv.core.designsystem.components.KinoSquareCard
 import com.kino.tv.core.designsystem.components.KinoWideCard
-import com.kino.tv.core.designsystem.components.ProvideCinemaScrollAnchor
+import com.kino.tv.core.designsystem.components.ProvideHorizontalRowAnchor
 import com.kino.tv.core.designsystem.components.TechBadgeRow
 import com.kino.tv.core.designsystem.theme.KinoMetrics
 import com.kino.tv.core.designsystem.theme.KinoPalette
@@ -50,12 +55,20 @@ import com.kino.tv.core.domain.MediaFilterEngine
 import com.kino.tv.core.domain.TicksConverter
 import com.kino.tv.core.network.KinoSession
 import com.kino.tv.core.network.model.BaseItemDto
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
- * Kino Home Screen — Living Cinema Stage.
- * Debounces backdrop & ambient wash updates (260ms) so fast D-pad gliding never thrashes GPU/network.
+ * Kino Home Screen — 60 FPS Split-Stage Architecture:
+ * - Isolated `StateFlow<BaseItemDto?>` drives the pinned upper Living Stage & Backdrop so
+ *   gliding across rows NEVER recomposes the LazyColumn or LazyRows below!
+ * - Every LazyRow has `.focusRestorer().focusGroup()` + horizontal-only optical anchor.
+ * - Deterministic initial focus lands cleanly on the first card when loaded.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun HomeScreen(
     session: KinoSession,
@@ -71,9 +84,7 @@ fun HomeScreen(
     if (isLoading && feed == null) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .fillMaxSize()
-                .background(KinoPalette.Canvas)
+            modifier = Modifier.fillMaxSize().background(KinoPalette.Canvas)
         ) {
             Text(text = "Chargement de la salle...", style = KinoTheme.typography.metaLine)
         }
@@ -81,11 +92,11 @@ fun HomeScreen(
     }
 
     if (feed == null) {
+        val retryFocus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { runCatching { retryFocus.requestFocus() } }
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .fillMaxSize()
-                .background(KinoPalette.Canvas)
+            modifier = Modifier.fillMaxSize().background(KinoPalette.Canvas)
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
@@ -93,166 +104,207 @@ fun HomeScreen(
                     style = KinoTheme.typography.bodyOverview
                 )
                 Spacer(Modifier.height(16.dp))
-                KinoPillButton(label = "Réessayer", emphasized = true, onClick = onRetry)
+                KinoPillButton(
+                    label = "Réessayer",
+                    emphasized = true,
+                    onClick = onRetry,
+                    modifier = Modifier.focusRequester(retryFocus)
+                )
             }
         }
         return
     }
 
-    val initialHero = feed.heroItems.firstOrNull() ?: feed.resumeItems.firstOrNull()
-    var pendingStageItem by remember(feed) { mutableStateOf(initialHero) }
-    var stageItem by remember(feed) { mutableStateOf(initialHero) }
+    val initialHero = remember(feed) {
+        feed.heroItems.firstOrNull()
+            ?: feed.resumeItems.firstOrNull()
+            ?: feed.latestByLibrary.firstOrNull()?.items?.firstOrNull()
+    }
+    val focusedItemFlow = remember(feed) { MutableStateFlow(initialHero) }
+    val firstRowFocus = remember(feed) { FocusRequester() }
 
-    // 260ms debounce prevents backdrop/network thrash when holding D-pad Right
-    LaunchedEffect(pendingStageItem?.id) {
-        if (pendingStageItem != null && pendingStageItem?.id != stageItem?.id) {
-            delay(260L)
-            stageItem = pendingStageItem
-        }
+    LaunchedEffect(feed) {
+        runCatching { firstRowFocus.requestFocus() }
     }
 
-    val backdropUrl = stageItem?.let { repository.resolveImageUrl(session, it, "Backdrop", 1600) }.orEmpty()
-    val logoUrl = stageItem?.let { repository.resolveImageUrl(session, it, "Logo", 640) }.orEmpty()
-
     Box(modifier = Modifier.fillMaxSize().background(KinoPalette.Canvas)) {
-        // Living Cinema Stage Backdrop
-        KinoAmbientBackdrop(
-            imageUrl = backdropUrl,
-            blurHash = stageItem?.backdropBlurHash ?: stageItem?.primaryBlurHash,
+        // Isolated backdrop layer: only THIS subtree recomposes when focused card changes
+        HomeStageBackdropLayer(
+            session = session,
+            repository = repository,
+            focusedItemFlow = focusedItemFlow,
+            initialItem = initialHero,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(430.dp)
+                .height(370.dp)
                 .align(Alignment.TopCenter)
         )
 
-        ProvideCinemaScrollAnchor(anchorFraction = 0.08f) {
-            LazyColumn(
-                contentPadding = PaddingValues(bottom = 52.dp),
-                verticalArrangement = Arrangement.spacedBy(KinoMetrics.RowSpacing),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                // Hero Stage Header
-                if (stageItem != null) {
-                    item(key = "hero_stage") {
-                        HeroStageSection(
-                            item = stageItem!!,
-                            logoUrl = logoUrl,
-                            onPlay = { onPlayItem(stageItem!!) },
-                            onDetails = { onOpenItem(stageItem!!) }
-                        )
-                    }
-                }
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Fixed upper Living Hero Stage (never jumps off-screen when browsing rows)
+            HomeStageMetadataOverlay(
+                session = session,
+                repository = repository,
+                focusedItemFlow = focusedItemFlow,
+                initialItem = initialHero,
+                onPlay = onPlayItem,
+                onDetails = onOpenItem,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(250.dp)
+            )
 
-                // 1. Continue Watching (16:9 wide cards)
+            // Scrollable horizontal media rails (zero recomposition on backdrop updates!)
+            LazyColumn(
+                contentPadding = PaddingValues(top = 6.dp, bottom = 44.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp),
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) {
+                var assignedInitialFocus = false
+
                 if (feed.resumeItems.isNotEmpty()) {
+                    val useInitial = !assignedInitialFocus
+                    assignedInitialFocus = true
                     item(key = "row_resume") {
                         ShelfHeader(title = "Reprendre la lecture")
-                        Spacer(Modifier.height(12.dp))
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = KinoMetrics.HorizontalMargin),
-                            horizontalArrangement = Arrangement.spacedBy(KinoMetrics.CardSpacing)
-                        ) {
-                            items(feed.resumeItems, key = { "res_${it.id}" }) { item ->
-                                KinoWideCard(
-                                    item = item,
-                                    imageUrl = repository.resolveImageUrl(session, item, "Backdrop", 640),
-                                    onClick = { onPlayItem(item) },
-                                    onFocused = { pendingStageItem = item }
-                                )
+                        Spacer(Modifier.height(10.dp))
+                        ProvideHorizontalRowAnchor(0.05f) {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = KinoMetrics.HorizontalMargin),
+                                horizontalArrangement = Arrangement.spacedBy(KinoMetrics.CardSpacing),
+                                modifier = Modifier.focusRestorer().focusGroup()
+                            ) {
+                                itemsIndexed(feed.resumeItems, key = { _, it -> "res_${it.id}" }) { idx, item ->
+                                    val url = remember(item.id) { repository.resolveImageUrl(session, item, "Backdrop", 480) }
+                                    KinoWideCard(
+                                        item = item,
+                                        imageUrl = url,
+                                        onClick = { onPlayItem(item) },
+                                        onFocused = { focusedItemFlow.value = item },
+                                        modifier = if (useInitial && idx == 0) Modifier.focusRequester(firstRowFocus) else Modifier
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                // 2. Next Up (TV Episodes)
                 if (feed.nextUpItems.isNotEmpty()) {
+                    val useInitial = !assignedInitialFocus
+                    assignedInitialFocus = true
                     item(key = "row_next_up") {
                         ShelfHeader(title = "À suivre")
-                        Spacer(Modifier.height(12.dp))
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = KinoMetrics.HorizontalMargin),
-                            horizontalArrangement = Arrangement.spacedBy(KinoMetrics.CardSpacing)
-                        ) {
-                            items(feed.nextUpItems, key = { "nxt_${it.id}" }) { ep ->
-                                KinoWideCard(
-                                    item = ep,
-                                    imageUrl = repository.resolveImageUrl(session, ep, "Backdrop", 640),
-                                    onClick = { onPlayItem(ep) },
-                                    onFocused = { pendingStageItem = ep }
-                                )
+                        Spacer(Modifier.height(10.dp))
+                        ProvideHorizontalRowAnchor(0.05f) {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = KinoMetrics.HorizontalMargin),
+                                horizontalArrangement = Arrangement.spacedBy(KinoMetrics.CardSpacing),
+                                modifier = Modifier.focusRestorer().focusGroup()
+                            ) {
+                                itemsIndexed(feed.nextUpItems, key = { _, it -> "nxt_${it.id}" }) { idx, ep ->
+                                    val url = remember(ep.id) { repository.resolveImageUrl(session, ep, "Backdrop", 480) }
+                                    KinoWideCard(
+                                        item = ep,
+                                        imageUrl = url,
+                                        onClick = { onPlayItem(ep) },
+                                        onFocused = { focusedItemFlow.value = ep },
+                                        modifier = if (useInitial && idx == 0) Modifier.focusRequester(firstRowFocus) else Modifier
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                // 3. Smart 2.0 Quick-Filter Shortcuts (1-click jump into sorted/filtered library)
+                // Latest per Library
+                items(feed.latestByLibrary, key = { "shelf_${it.library.id}" }) { shelf ->
+                    val ct = shelf.library.collectionType?.lowercase()
+                    val useInitial = !assignedInitialFocus && shelf == feed.latestByLibrary.firstOrNull()
+                    if (useInitial) assignedInitialFocus = true
+
+                    ShelfHeader(title = "Récents · ${shelf.library.name}")
+                    Spacer(Modifier.height(10.dp))
+                    ProvideHorizontalRowAnchor(0.05f) {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = KinoMetrics.HorizontalMargin),
+                            horizontalArrangement = Arrangement.spacedBy(KinoMetrics.CardSpacing),
+                            modifier = Modifier.focusRestorer().focusGroup()
+                        ) {
+                            itemsIndexed(shelf.items, key = { _, it -> "${shelf.library.id}_${it.id}" }) { idx, media ->
+                                val mod = if (useInitial && idx == 0) Modifier.focusRequester(firstRowFocus) else Modifier
+                                when (ct) {
+                                    "music" -> {
+                                        val url = remember(media.id) { repository.resolveImageUrl(session, media, "Primary", 320) }
+                                        KinoSquareCard(
+                                            item = media,
+                                            imageUrl = url,
+                                            onClick = { onOpenItem(media) },
+                                            onFocused = { focusedItemFlow.value = media },
+                                            modifier = mod
+                                        )
+                                    }
+                                    "photos", "homevideos" -> {
+                                        val url = remember(media.id) { repository.resolveImageUrl(session, media, "Primary", 480) }
+                                        KinoWideCard(
+                                            item = media,
+                                            imageUrl = url,
+                                            onClick = { onOpenItem(media) },
+                                            onFocused = { focusedItemFlow.value = media },
+                                            width = 240.dp,
+                                            modifier = mod
+                                        )
+                                    }
+                                    else -> {
+                                        val url = remember(media.id) { repository.resolveImageUrl(session, media, "Primary", 300) }
+                                        KinoPosterCard(
+                                            item = media,
+                                            imageUrl = url,
+                                            onClick = { onOpenItem(media) },
+                                            onFocused = { focusedItemFlow.value = media },
+                                            modifier = mod
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Smart 2.0 Quick-Filter Shortcuts
                 val primaryMovieLib = feed.libraries.firstOrNull {
                     it.collectionType.equals("movies", true)
                 } ?: feed.libraries.firstOrNull()
                 if (primaryMovieLib != null) {
                     item(key = "row_smart_shortcuts") {
                         val presets = remember(primaryMovieLib.collectionType) {
-                            MediaFilterEngine.presetsForCollection(primaryMovieLib.collectionType)
-                                .drop(1) // Skip "Tout"
+                            MediaFilterEngine.presetsForCollection(primaryMovieLib.collectionType).drop(1)
                         }
                         ShelfHeader(
                             title = "Vues rapides · ${primaryMovieLib.name}",
                             eyebrow = "TRI INTELLIGENT 2.0"
                         )
-                        Spacer(Modifier.height(12.dp))
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = KinoMetrics.HorizontalMargin),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            items(presets, key = { it.id }) { preset ->
-                                KinoFilterChip(
-                                    label = preset.label,
-                                    selected = false,
-                                    leadingIcon = Icons.Rounded.AutoAwesome,
-                                    onClick = {
-                                        onOpenLibraryWithPreset(
-                                            primaryMovieLib.id,
-                                            primaryMovieLib.collectionType,
-                                            primaryMovieLib.name,
-                                            preset.state
-                                        )
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 4. Latest per Library (adapts card proportions to each media type!)
-                items(feed.latestByLibrary, key = { "shelf_${it.library.id}" }) { shelf ->
-                    val ct = shelf.library.collectionType?.lowercase()
-                    ShelfHeader(title = "Récents · ${shelf.library.name}")
-                    Spacer(Modifier.height(12.dp))
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = KinoMetrics.HorizontalMargin),
-                        horizontalArrangement = Arrangement.spacedBy(KinoMetrics.CardSpacing)
-                    ) {
-                        items(shelf.items, key = { "${shelf.library.id}_${it.id}" }) { media ->
-                            when (ct) {
-                                "music" -> KinoSquareCard(
-                                    item = media,
-                                    imageUrl = repository.resolveImageUrl(session, media, "Primary", 420),
-                                    onClick = { onOpenItem(media) },
-                                    onFocused = { pendingStageItem = media }
-                                )
-                                "photos", "homevideos" -> KinoWideCard(
-                                    item = media,
-                                    imageUrl = repository.resolveImageUrl(session, media, "Primary", 640),
-                                    onClick = { onOpenItem(media) },
-                                    onFocused = { pendingStageItem = media },
-                                    width = 248.dp
-                                )
-                                else -> KinoPosterCard(
-                                    item = media,
-                                    imageUrl = repository.resolveImageUrl(session, media, "Primary", 420),
-                                    onClick = { onOpenItem(media) },
-                                    onFocused = { pendingStageItem = media }
-                                )
+                        Spacer(Modifier.height(10.dp))
+                        ProvideHorizontalRowAnchor(0.05f) {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = KinoMetrics.HorizontalMargin),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.focusRestorer().focusGroup()
+                            ) {
+                                items(presets, key = { it.id }) { preset ->
+                                    KinoFilterChip(
+                                        label = preset.label,
+                                        selected = false,
+                                        leadingIcon = Icons.Rounded.AutoAwesome,
+                                        onClick = {
+                                            onOpenLibraryWithPreset(
+                                                primaryMovieLib.id,
+                                                primaryMovieLib.collectionType,
+                                                primaryMovieLib.name,
+                                                preset.state
+                                            )
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -262,102 +314,140 @@ fun HomeScreen(
     }
 }
 
+@OptIn(FlowPreview::class)
 @Composable
-private fun HeroStageSection(
-    item: BaseItemDto,
-    logoUrl: String,
-    onPlay: () -> Unit,
-    onDetails: () -> Unit
+private fun HomeStageBackdropLayer(
+    session: KinoSession,
+    repository: MediaRepository,
+    focusedItemFlow: StateFlow<BaseItemDto?>,
+    initialItem: BaseItemDto?,
+    modifier: Modifier = Modifier
 ) {
-    val badges = remember(item.id) { MediaFilterEngine.extractTechSpecs(item) }
-    val metaLine = buildList {
-        item.productionYear?.let { add(it.toString()) }
-        TicksConverter.formatDuration(item.runTimeTicks).takeIf { it.isNotBlank() }?.let { add(it) }
-        item.officialRating?.takeIf { it.isNotBlank() }?.let { add(it) }
-        item.communityRating?.let { add("★ ${"%.1f".format(it)}") }
-        item.genres.take(2).takeIf { it.isNotEmpty() }?.let { add(it.joinToString(" · ")) }
-    }.joinToString("   ·   ")
+    val debouncedFlow = remember(focusedItemFlow) {
+        focusedItemFlow.debounce(320L).distinctUntilChanged { a, b -> a?.id == b?.id }
+    }
+    val item by debouncedFlow.collectAsState(initial = initialItem)
+    val backdropUrl = remember(item?.id) {
+        item?.let { repository.resolveImageUrl(session, it, "Backdrop", 960) }.orEmpty()
+    }
+    KinoAmbientBackdrop(
+        imageUrl = backdropUrl,
+        blurHash = item?.backdropBlurHash ?: item?.primaryBlurHash,
+        modifier = modifier
+    )
+}
 
-    val remaining = TicksConverter.formatRemaining(item.runTimeTicks, item.userData?.playbackPositionTicks)
-    val playLabel = if (item.playedFraction > 0.01f && remaining.isNotBlank()) {
-        "Reprendre  ·  $remaining"
+@OptIn(FlowPreview::class)
+@Composable
+private fun HomeStageMetadataOverlay(
+    session: KinoSession,
+    repository: MediaRepository,
+    focusedItemFlow: StateFlow<BaseItemDto?>,
+    initialItem: BaseItemDto?,
+    onPlay: (BaseItemDto) -> Unit,
+    onDetails: (BaseItemDto) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val debouncedFlow = remember(focusedItemFlow) {
+        focusedItemFlow.debounce(180L).distinctUntilChanged { a, b -> a?.id == b?.id }
+    }
+    val item by debouncedFlow.collectAsState(initial = initialItem)
+    val current = item ?: return
+
+    val logoUrl = remember(current.id) { repository.resolveImageUrl(session, current, "Logo", 540) }
+    val badges = remember(current.id) { MediaFilterEngine.extractTechSpecs(current) }
+    val metaLine = remember(current.id) {
+        buildList {
+            current.productionYear?.let { add(it.toString()) }
+            TicksConverter.formatDuration(current.runTimeTicks).takeIf { it.isNotBlank() }?.let { add(it) }
+            current.officialRating?.takeIf { it.isNotBlank() }?.let { add(it) }
+            current.communityRating?.let { add("★ ${"%.1f".format(it)}") }
+            current.genres.take(2).takeIf { it.isNotEmpty() }?.let { add(it.joinToString(" · ")) }
+        }.joinToString("   ·   ")
+    }
+    val remaining = remember(current.id, current.userData?.playbackPositionTicks) {
+        TicksConverter.formatRemaining(current.runTimeTicks, current.userData?.playbackPositionTicks)
+    }
+    val playLabel = if (current.playedFraction > 0.01f && remaining.isNotBlank()) {
+        "Reprendre · $remaining"
     } else {
         "Lecture"
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
+        verticalArrangement = Arrangement.Bottom,
+        modifier = modifier
             .padding(
                 start = KinoMetrics.HorizontalMargin,
                 end = KinoMetrics.HorizontalMargin,
-                top = 42.dp
+                top = 20.dp,
+                bottom = 14.dp
             )
     ) {
-        if (item.type == "Episode" && !item.seriesName.isNullOrBlank()) {
+        if (current.type == "Episode" && !current.seriesName.isNullOrBlank()) {
             Text(
-                text = item.seriesName.uppercase(),
+                text = current.seriesName.uppercase(),
                 style = KinoTheme.typography.eyebrow.copy(color = KinoPalette.Brass)
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
         }
 
         if (logoUrl.isNotBlank()) {
             AsyncImage(
                 model = logoUrl,
-                contentDescription = item.name,
+                contentDescription = current.name,
                 contentScale = ContentScale.Fit,
                 alignment = Alignment.CenterStart,
-                modifier = Modifier
-                    .height(74.dp)
-                    .width(380.dp)
+                modifier = Modifier.height(58.dp).width(340.dp)
             )
         } else {
             Text(
-                text = item.name,
+                text = current.name,
                 style = KinoTheme.typography.displayHero,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.width(620.dp)
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            if (metaLine.isNotBlank()) {
+                Text(text = metaLine, style = KinoTheme.typography.metaLine)
+            }
+            if (badges.isNotEmpty()) {
+                TechBadgeRow(badges = badges)
+            }
+        }
+
+        if (!current.overview.isNullOrBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = current.overview,
+                style = KinoTheme.typography.bodyOverview,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.width(560.dp)
             )
         }
 
-        Spacer(Modifier.height(10.dp))
-
-        if (metaLine.isNotBlank()) {
-            Text(text = metaLine, style = KinoTheme.typography.metaLine)
-            Spacer(Modifier.height(10.dp))
-        }
-
-        if (badges.isNotEmpty()) {
-            TechBadgeRow(badges = badges)
-            Spacer(Modifier.height(12.dp))
-        }
-
-        if (!item.overview.isNullOrBlank()) {
-            Text(
-                text = item.overview,
-                style = KinoTheme.typography.bodyOverview,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.width(540.dp)
-            )
-            Spacer(Modifier.height(18.dp))
-        } else {
-            Spacer(Modifier.height(10.dp))
-        }
+        Spacer(Modifier.height(14.dp))
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             KinoPillButton(
                 label = playLabel,
                 icon = Icons.Rounded.PlayArrow,
                 emphasized = true,
-                onClick = onPlay
+                onClick = { onPlay(current) }
             )
             KinoPillButton(
                 label = "Détails",
                 icon = Icons.Rounded.Info,
-                onClick = onDetails
+                onClick = { onDetails(current) }
             )
         }
     }

@@ -8,6 +8,7 @@ import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.allowHardware
 import coil3.request.crossfade
 import com.kino.tv.core.data.MediaRepository
 import com.kino.tv.core.data.SessionStore
@@ -15,14 +16,19 @@ import com.kino.tv.core.network.JellyfinApiClient
 import com.kino.tv.core.network.UdpServerDiscovery
 import com.kino.tv.feature.music.MusicPlayerController
 import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 
 /**
- * Lightweight manual DI container and Coil 3 TV-calibrated ImageLoader factory.
- * Zero Hilt/Kapt codegen overhead for faster cold starts on modest Android TV boxes.
+ * Lightweight manual DI container and Fire TV / Android TV calibrated Coil 3 ImageLoader.
+ * - Shares ONE OkHttpClient connection pool between API calls and image fetching
+ * - Hardware Bitmaps enabled (zero CPU->GPU texture upload stutter)
+ * - Crossfade disabled globally so fast poster grid scrolling stays locked at 60 FPS
  */
 class KinoApplication : Application(), SingletonImageLoader.Factory {
 
+    lateinit var sharedHttpClient: OkHttpClient
+        private set
     lateinit var sessionStore: SessionStore
         private set
     lateinit var apiClient: JellyfinApiClient
@@ -36,6 +42,7 @@ class KinoApplication : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        sharedHttpClient = JellyfinApiClient.defaultHttpClient()
         sessionStore = SessionStore(applicationContext)
         val deviceId = runBlocking { sessionStore.getOrCreateDeviceId() }
         val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "Android TV" }
@@ -43,7 +50,8 @@ class KinoApplication : Application(), SingletonImageLoader.Factory {
         apiClient = JellyfinApiClient(
             deviceName = deviceName,
             deviceId = deviceId,
-            appVersion = BuildConfig.VERSION_NAME
+            appVersion = BuildConfig.VERSION_NAME,
+            httpClient = sharedHttpClient
         )
         udpDiscovery = UdpServerDiscovery()
         mediaRepository = MediaRepository(apiClient = apiClient)
@@ -53,11 +61,11 @@ class KinoApplication : Application(), SingletonImageLoader.Factory {
     override fun newImageLoader(context: PlatformContext): ImageLoader {
         return ImageLoader.Builder(context)
             .components {
-                add(OkHttpNetworkFetcherFactory(callFactory = { JellyfinApiClient.defaultHttpClient() }))
+                add(OkHttpNetworkFetcherFactory(callFactory = { sharedHttpClient }))
             }
             .memoryCache {
                 MemoryCache.Builder()
-                    .maxSizePercent(context, 0.18)
+                    .maxSizePercent(context, 0.16)
                     .build()
             }
             .diskCache {
@@ -66,7 +74,8 @@ class KinoApplication : Application(), SingletonImageLoader.Factory {
                     .maxSizeBytes(128L * 1024L * 1024L)
                     .build()
             }
-            .crossfade(180)
+            .allowHardware(true)
+            .crossfade(false)
             .build()
     }
 }

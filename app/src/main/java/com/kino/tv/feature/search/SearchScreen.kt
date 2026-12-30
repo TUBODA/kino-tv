@@ -1,9 +1,9 @@
 package com.kino.tv.feature.search
 
+import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,29 +27,41 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Text
 import com.kino.tv.core.data.MediaRepository
 import com.kino.tv.core.designsystem.components.KinoPosterCard
 import com.kino.tv.core.designsystem.components.KinoSquareCard
+import com.kino.tv.core.designsystem.components.KinoTvSurface
 import com.kino.tv.core.designsystem.components.KinoWideCard
+import com.kino.tv.core.designsystem.components.ProvideHorizontalRowAnchor
 import com.kino.tv.core.designsystem.theme.KinoMetrics
 import com.kino.tv.core.designsystem.theme.KinoPalette
 import com.kino.tv.core.designsystem.theme.KinoTheme
 import com.kino.tv.core.network.KinoSession
 import com.kino.tv.core.network.model.BaseItemDto
-import com.kino.tv.feature.auth.KinoTextField
 import kotlinx.coroutines.delay
 
 /**
- * 10-foot Search screen with an inline D-pad ergonomic 6x6 character grid + hardware keyboard
- * input on the left, and live debounced results grouped by media type on the right.
+ * 10-foot Search screen with zero BasicTextField D-pad focus traps:
+ * - Instant single-focus-target 6x6 TV keyboard on the left (auto-focused on 'A')
+ * - Hardware/Bluetooth keyboard typing also supported via key preview listener
+ * - Live debounced results grouped by media type on the right with focusRestorer
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun SearchScreen(
     session: KinoSession,
@@ -59,6 +71,12 @@ fun SearchScreen(
     var query by remember { mutableStateOf("") }
     var groupedResults by remember { mutableStateOf<Map<String, List<BaseItemDto>>>(emptyMap()) }
     var isSearching by remember { mutableStateOf(false) }
+    val firstKeyFocus = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        delay(40L)
+        runCatching { firstKeyFocus.requestFocus() }
+    }
 
     LaunchedEffect(query) {
         if (query.isBlank()) {
@@ -87,22 +105,57 @@ fun SearchScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(KinoPalette.Canvas)
+            .onPreviewKeyEvent { ev ->
+                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val code = ev.nativeKeyEvent.keyCode
+                when {
+                    code == KeyEvent.KEYCODE_DEL -> {
+                        if (query.isNotEmpty()) query = query.dropLast(1)
+                        true
+                    }
+                    ev.nativeKeyEvent.unicodeChar in 32..126 -> {
+                        query += ev.nativeKeyEvent.unicodeChar.toChar()
+                        true
+                    }
+                    else -> false
+                }
+            }
             .padding(top = KinoMetrics.TopSafeMargin, start = KinoMetrics.HorizontalMargin, end = 32.dp),
         horizontalArrangement = Arrangement.spacedBy(40.dp)
     ) {
-        // Left 320dp D-pad Keyboard + Input
-        Column(modifier = Modifier.width(316.dp).fillMaxHeight()) {
+        // Left 316dp D-pad Keyboard (zero popup keyboard lag!)
+        Column(
+            modifier = Modifier
+                .width(316.dp)
+                .fillMaxHeight()
+                .focusRestorer()
+                .focusGroup()
+        ) {
             Text(text = "RECHERCHE UNIVERSELLE", style = KinoTheme.typography.eyebrow.copy(color = KinoPalette.Brass))
             Spacer(Modifier.height(8.dp))
-            KinoTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = "Film, série, artiste, genre...",
-                modifier = Modifier.fillMaxWidth()
-            )
+
+            // Clean non-trapping query readout bar
+            Box(
+                contentAlignment = Alignment.CenterStart,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(KinoPalette.Surface1)
+                    .border(1.dp, KinoPalette.Hairline, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 16.dp)
+            ) {
+                Text(
+                    text = if (query.isEmpty()) "Film, série, artiste, genre..." else "$query▏",
+                    style = KinoTheme.typography.bodyOverview.copy(
+                        color = if (query.isEmpty()) KinoPalette.InkMuted else KinoPalette.InkPrimary
+                    ),
+                    maxLines = 1
+                )
+            }
+
             Spacer(Modifier.height(14.dp))
 
-            // Quick utility row (Space / Backspace / Clear)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 KeyboardKey("ESPACE", Modifier.weight(1.3f)) { query += " " }
                 KeyboardKey("EFF.", Modifier.weight(1f)) { if (query.isNotEmpty()) query = query.dropLast(1) }
@@ -111,10 +164,15 @@ fun SearchScreen(
             Spacer(Modifier.height(10.dp))
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                keyRows.forEach { row ->
+                keyRows.forEachIndexed { rIdx, row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                        row.forEach { ch ->
-                            KeyboardKey(ch, Modifier.weight(1f)) { query += ch.lowercase() }
+                        row.forEachIndexed { cIdx, ch ->
+                            val mod = if (rIdx == 0 && cIdx == 0) {
+                                Modifier.weight(1f).focusRequester(firstKeyFocus)
+                            } else {
+                                Modifier.weight(1f)
+                            }
+                            KeyboardKey(ch, mod) { query += ch.lowercase() }
                         }
                     }
                 }
@@ -136,10 +194,7 @@ fun SearchScreen(
                 }
             } else if (groupedResults.isEmpty()) {
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                    Text(
-                        text = "Aucun résultat pour « $query ».",
-                        style = KinoTheme.typography.headlineSection
-                    )
+                    Text(text = "Aucun résultat pour « $query ».", style = KinoTheme.typography.headlineSection)
                 }
             } else {
                 LazyColumn(
@@ -160,27 +215,26 @@ fun SearchScreen(
                                     )
                                 }
                                 Spacer(Modifier.height(12.dp))
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                    items(list, key = { it.id }) { item ->
-                                        when (item.type) {
-                                            "MusicAlbum", "Audio" -> KinoSquareCard(
-                                                item = item,
-                                                imageUrl = repository.resolveImageUrl(session, item, "Primary", 360),
-                                                onClick = { onOpenItem(item) },
-                                                size = 152.dp
-                                            )
-                                            "Photo", "Episode" -> KinoWideCard(
-                                                item = item,
-                                                imageUrl = repository.resolveImageUrl(session, item, "Primary", 540),
-                                                onClick = { onOpenItem(item) },
-                                                width = 240.dp
-                                            )
-                                            else -> KinoPosterCard(
-                                                item = item,
-                                                imageUrl = repository.resolveImageUrl(session, item, "Primary", 360),
-                                                onClick = { onOpenItem(item) },
-                                                width = 140.dp
-                                            )
+                                ProvideHorizontalRowAnchor(0.05f) {
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                        modifier = Modifier.focusRestorer().focusGroup()
+                                    ) {
+                                        items(list, key = { it.id }) { item ->
+                                            when (item.type) {
+                                                "MusicAlbum", "Audio" -> {
+                                                    val url = remember(item.id) { repository.resolveImageUrl(session, item, "Primary", 320) }
+                                                    KinoSquareCard(item, url, { onOpenItem(item) }, size = 150.dp)
+                                                }
+                                                "Photo", "Episode" -> {
+                                                    val url = remember(item.id) { repository.resolveImageUrl(session, item, "Primary", 480) }
+                                                    KinoWideCard(item, url, { onOpenItem(item) }, width = 236.dp)
+                                                }
+                                                else -> {
+                                                    val url = remember(item.id) { repository.resolveImageUrl(session, item, "Primary", 300) }
+                                                    KinoPosterCard(item, url, { onOpenItem(item) }, width = 138.dp)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -193,31 +247,36 @@ fun SearchScreen(
     }
 }
 
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun KeyboardKey(
     label: String,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    var focused by remember { mutableStateOf(false) }
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .height(42.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (focused) KinoPalette.FocusSurface else KinoPalette.Surface1)
-            .border(1.dp, if (focused) KinoPalette.FocusSurface else KinoPalette.HairlineSubtle, RoundedCornerShape(6.dp))
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick)
-            .focusable()
+    KinoTvSurface(
+        onClick = onClick,
+        modifier = modifier.height(42.dp),
+        shape = RoundedCornerShape(6.dp),
+        containerColor = KinoPalette.Surface1,
+        focusedContainerColor = KinoPalette.FocusSurface,
+        contentColor = KinoPalette.InkPrimary,
+        focusedContentColor = KinoPalette.OnFocusSurface,
+        borderColor = KinoPalette.HairlineSubtle,
+        focusedBorderColor = KinoPalette.FocusSurface,
+        borderWidth = 1.dp,
+        focusedBorderWidth = 2.dp,
+        focusedScale = 1.04f
     ) {
-        Text(
-            text = label,
-            style = KinoTheme.typography.techSpec.copy(
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (focused) KinoPalette.OnFocusSurface else KinoPalette.InkPrimary
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+            Text(
+                text = label,
+                style = KinoTheme.typography.techSpec.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = LocalContentColor.current
+                )
             )
-        )
+        }
     }
 }

@@ -200,6 +200,7 @@ fun SettingsScreen(
     }
 }
 
+@OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class)
 @Composable
 private fun SettingToggleRow(
     title: String,
@@ -207,40 +208,42 @@ private fun SettingToggleRow(
     valueLabel: String,
     onClick: () -> Unit
 ) {
-    var focused by remember { mutableStateOf(false) }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (focused) KinoPalette.FocusSurface else KinoPalette.Surface1)
-            .border(1.dp, if (focused) KinoPalette.FocusSurface else KinoPalette.HairlineSubtle, RoundedCornerShape(8.dp))
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick)
-            .focusable()
-            .padding(horizontal = 20.dp, vertical = 16.dp)
+    com.kino.tv.core.designsystem.components.KinoTvSurface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(8.dp),
+        containerColor = KinoPalette.Surface1,
+        focusedContainerColor = KinoPalette.FocusSurface,
+        contentColor = KinoPalette.InkPrimary,
+        focusedContentColor = KinoPalette.OnFocusSurface,
+        borderColor = KinoPalette.HairlineSubtle,
+        focusedBorderColor = KinoPalette.FocusSurface,
+        borderWidth = 1.dp,
+        focusedBorderWidth = 2.dp,
+        focusedScale = 1.015f
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 24.dp)) {
-            Text(
-                text = title,
-                style = KinoTheme.typography.titleCard.copy(
-                    color = if (focused) KinoPalette.OnFocusSurface else KinoPalette.InkPrimary
+        val fg = androidx.tv.material3.LocalContentColor.current
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 24.dp)) {
+                Text(text = title, style = KinoTheme.typography.titleCard.copy(color = fg))
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = KinoTheme.typography.metaLine.copy(color = fg.copy(alpha = 0.72f))
                 )
-            )
-            Spacer(Modifier.height(2.dp))
+            }
             Text(
-                text = subtitle,
-                style = KinoTheme.typography.metaLine.copy(
-                    color = if (focused) KinoPalette.OnFocusSurface.copy(alpha = 0.72f) else KinoPalette.InkMuted
+                text = valueLabel,
+                style = KinoTheme.typography.techSpec.copy(
+                    color = if (fg == KinoPalette.OnFocusSurface) fg else KinoPalette.Brass
                 )
             )
         }
-        Text(
-            text = valueLabel,
-            style = KinoTheme.typography.techSpec.copy(
-                color = if (focused) KinoPalette.OnFocusSurface else KinoPalette.Brass
-            )
-        )
     }
 }

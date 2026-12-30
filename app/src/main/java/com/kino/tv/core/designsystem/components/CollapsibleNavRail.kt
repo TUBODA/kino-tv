@@ -1,14 +1,7 @@
 package com.kino.tv.core.designsystem.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,8 +13,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoStories
@@ -35,13 +30,14 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -49,19 +45,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Text
 import com.kino.tv.core.designsystem.theme.KinoMetrics
 import com.kino.tv.core.designsystem.theme.KinoPalette
 import com.kino.tv.core.designsystem.theme.KinoTheme
 import com.kino.tv.core.network.model.BaseItemDto
-
-data class NavDestinationItem(
-    val id: String,
-    val label: String,
-    val icon: ImageVector,
-    val collectionType: String? = null
-)
 
 fun iconForCollectionType(collectionType: String?): ImageVector = when (collectionType?.lowercase()) {
     "movies" -> Icons.Rounded.Movie
@@ -74,15 +65,22 @@ fun iconForCollectionType(collectionType: String?): ImageVector = when (collecti
 }
 
 /**
- * Slim 68dp collapsible left navigation rail that stays out of the cinema frame until focused,
- * then smoothly expands to 236dp with full labels and optional Now-Playing music indicator.
+ * Floating Overlay Left Navigation Rail (never resizes or re-measures the main screen behind it!).
+ * - Uses single-focus-target `KinoTvSurface` entries (zero double-press bugs)
+ * - Uses `focusGroup()` + `focusRestorer()` so returning to the rail remembers the active item
+ * - Explicit `right = contentFocusRequester` guarantees pressing RIGHT always snaps cleanly into content
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun KinoCollapsibleNavRail(
     libraries: List<BaseItemDto>,
     activeDestinationId: String,
     username: String,
     nowPlayingTrackTitle: String?,
+    expanded: Boolean,
+    onRailFocusChanged: (Boolean) -> Unit,
+    railFocusRequester: FocusRequester,
+    contentFocusRequester: FocusRequester,
     onSelectSearch: () -> Unit,
     onSelectHome: () -> Unit,
     onSelectLibrary: (BaseItemDto) -> Unit,
@@ -90,23 +88,29 @@ fun KinoCollapsibleNavRail(
     onSelectSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var railHasFocus by remember { mutableStateOf(false) }
-    val width by animateDpAsState(
-        targetValue = if (railHasFocus) KinoMetrics.RailExpandedWidth else KinoMetrics.RailCollapsedWidth,
-        animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing),
-        label = "rail_width"
-    )
+    val railWidth = if (expanded) KinoMetrics.RailExpandedWidth else KinoMetrics.RailCollapsedWidth
 
     Column(
         modifier = modifier
-            .width(width)
+            .width(railWidth)
             .fillMaxHeight()
-            .background(if (railHasFocus) KinoPalette.Surface1.copy(alpha = 0.96f) else KinoPalette.Canvas.copy(alpha = 0.88f))
-            .onFocusChanged { railHasFocus = it.hasFocus }
-            .padding(vertical = 26.dp, horizontal = 12.dp),
+            .background(if (expanded) KinoPalette.Surface1 else KinoPalette.Canvas)
+            .focusRequester(railFocusRequester)
+            .focusRestorer()
+            .focusGroup()
+            .onFocusChanged { onRailFocusChanged(it.hasFocus) }
+            .focusProperties {
+                right = contentFocusRequester
+            }
+            .padding(vertical = 24.dp, horizontal = 10.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+        ) {
             // Minimal geometric Kino mark
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -122,42 +126,30 @@ fun KinoCollapsibleNavRail(
                 )
                 Spacer(Modifier.width(5.dp))
                 Text(
-                    text = "K",
+                    text = if (expanded) "KINO" else "K",
                     style = KinoTheme.typography.headlineSection.copy(
                         fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp
-                    )
+                        fontSize = 19.sp,
+                        letterSpacing = if (expanded) 2.5.sp else 0.sp
+                    ),
+                    maxLines = 1
                 )
-                AnimatedVisibility(
-                    visible = railHasFocus,
-                    enter = fadeIn(tween(180)),
-                    exit = fadeOut(tween(100))
-                ) {
-                    Text(
-                        text = "INO",
-                        style = KinoTheme.typography.headlineSection.copy(
-                            fontWeight = FontWeight.Light,
-                            fontSize = 20.sp,
-                            letterSpacing = 2.sp
-                        )
-                    )
-                }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
 
             RailEntry(
                 icon = Icons.Rounded.Search,
                 label = "Rechercher",
                 selected = activeDestinationId == "search",
-                expanded = railHasFocus,
+                expanded = expanded,
                 onClick = onSelectSearch
             )
             RailEntry(
                 icon = Icons.Rounded.Home,
                 label = "Accueil",
                 selected = activeDestinationId == "home",
-                expanded = railHasFocus,
+                expanded = expanded,
                 onClick = onSelectHome
             )
 
@@ -176,19 +168,19 @@ fun KinoCollapsibleNavRail(
                     icon = iconForCollectionType(lib.collectionType),
                     label = lib.name,
                     selected = activeDestinationId == lib.id,
-                    expanded = railHasFocus,
+                    expanded = expanded,
                     onClick = { onSelectLibrary(lib) }
                 )
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (!nowPlayingTrackTitle.isNullOrBlank()) {
                 RailEntry(
                     icon = Icons.Rounded.Equalizer,
                     label = nowPlayingTrackTitle,
                     selected = activeDestinationId == "now_playing",
-                    expanded = railHasFocus,
+                    expanded = expanded,
                     accentIcon = true,
                     onClick = onSelectNowPlaying
                 )
@@ -197,13 +189,14 @@ fun KinoCollapsibleNavRail(
                 icon = Icons.Rounded.Settings,
                 label = username.ifBlank { "Réglages" },
                 selected = activeDestinationId == "settings",
-                expanded = railHasFocus,
+                expanded = expanded,
                 onClick = onSelectSettings
             )
         }
     }
 }
 
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun RailEntry(
     icon: ImageVector,
@@ -213,61 +206,59 @@ private fun RailEntry(
     onClick: () -> Unit,
     accentIcon: Boolean = false
 ) {
-    var isFocused by remember { mutableStateOf(false) }
-
-    val bg = when {
-        isFocused -> KinoPalette.FocusSurface
-        selected -> KinoPalette.Surface2
-        else -> Color.Transparent
-    }
-    val tint = when {
-        isFocused -> KinoPalette.OnFocusSurface
-        accentIcon -> KinoPalette.Brass
-        selected -> KinoPalette.InkPrimary
-        else -> KinoPalette.InkSecondary
-    }
-
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    val shape = RoundedCornerShape(8.dp)
+    KinoTvSurface(
+        onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .height(44.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(bg)
-            .onFocusChanged { isFocused = it.isFocused }
-            .clickable(onClick = onClick)
-            .focusable()
-            .padding(horizontal = 10.dp)
+            .height(44.dp),
+        shape = shape,
+        containerColor = if (selected) KinoPalette.Surface2 else Color.Transparent,
+        focusedContainerColor = KinoPalette.FocusSurface,
+        contentColor = when {
+            accentIcon -> KinoPalette.Brass
+            selected -> KinoPalette.InkPrimary
+            else -> KinoPalette.InkSecondary
+        },
+        focusedContentColor = KinoPalette.OnFocusSurface,
+        borderColor = Color.Transparent,
+        focusedBorderColor = Color.Transparent,
+        borderWidth = 0.dp,
+        focusedBorderWidth = 0.dp,
+        focusedScale = 1.02f
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(24.dp)) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = tint,
-                modifier = Modifier.size(21.dp)
-            )
-            if (selected && !expanded && !isFocused) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .size(4.dp)
-                        .clip(CircleShape)
-                        .background(KinoPalette.Brass)
-                )
-            }
-        }
-        AnimatedVisibility(
-            visible = expanded,
-            enter = fadeIn(tween(150)),
-            exit = fadeOut(tween(90))
+        val tint = LocalContentColor.current
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .padding(horizontal = 12.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(24.dp)) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = tint,
+                    modifier = Modifier.size(21.dp)
+                )
+                if (selected && !expanded) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .size(4.dp)
+                            .clip(CircleShape)
+                            .background(KinoPalette.Brass)
+                    )
+                }
+            }
+            if (expanded) {
                 Spacer(Modifier.width(14.dp))
                 Text(
                     text = label,
                     style = KinoTheme.typography.titleCard.copy(
                         color = tint,
-                        fontWeight = if (selected || isFocused) FontWeight.SemiBold else FontWeight.Normal
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

@@ -2,10 +2,10 @@ package com.kino.tv
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -15,10 +15,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.zIndex
 import com.kino.tv.core.data.HomeFeedData
 import com.kino.tv.core.data.PlayerSettings
 import com.kino.tv.core.designsystem.components.KinoCollapsibleNavRail
+import com.kino.tv.core.designsystem.theme.KinoMetrics
 import com.kino.tv.core.designsystem.theme.KinoPalette
 import com.kino.tv.core.domain.LibraryFilterState
 import com.kino.tv.core.network.model.BaseItemDto
@@ -33,13 +42,9 @@ import com.kino.tv.feature.photos.PhotoLightboxScreen
 import com.kino.tv.feature.player.CinemaPlayerScreen
 import com.kino.tv.feature.search.SearchScreen
 import com.kino.tv.feature.settings.SettingsScreen
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/**
- * Type-safe navigation destinations inside Kino Android TV.
- * Full-screen immersive destinations (Player, Photo Lightbox, Book Reader, Music Now Playing)
- * cleanly hide the left navigation rail so cinema content commands 100% of the 16:9 viewport.
- */
 sealed interface KinoRoute {
     data object Home : KinoRoute
     data object Search : KinoRoute
@@ -82,6 +87,7 @@ private fun KinoRoute.railDestinationId(): String = when (this) {
     else -> ""
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun KinoApp(app: KinoApplication) {
     val scope = rememberCoroutineScope()
@@ -112,6 +118,10 @@ fun KinoApp(app: KinoApplication) {
     var homeFeed by remember(session.serverUrl, session.userId) { mutableStateOf<HomeFeedData?>(null) }
     var homeLoading by remember(session.serverUrl, session.userId) { mutableStateOf(true) }
     var homeError by remember(session.serverUrl, session.userId) { mutableStateOf<String?>(null) }
+    var railHasFocus by remember { mutableStateOf(false) }
+
+    val railFocusRequester = remember { FocusRequester() }
+    val contentFocusRequester = remember { FocusRequester() }
 
     fun reloadHome() {
         scope.launch {
@@ -128,6 +138,13 @@ fun KinoApp(app: KinoApplication) {
         reloadHome()
     }
 
+    fun requestContentFocus() {
+        scope.launch {
+            delay(50L)
+            runCatching { contentFocusRequester.requestFocus() }
+        }
+    }
+
     fun navigateTo(route: KinoRoute, replaceRoot: Boolean = false) {
         if (replaceRoot) {
             backStack.clear()
@@ -135,11 +152,13 @@ fun KinoApp(app: KinoApplication) {
         } else {
             backStack.add(route)
         }
+        requestContentFocus()
     }
 
     fun popBack() {
         if (backStack.size > 1) {
             backStack.removeAt(backStack.lastIndex)
+            requestContentFocus()
         }
     }
 
@@ -157,39 +176,34 @@ fun KinoApp(app: KinoApplication) {
         }
     }
 
-    BackHandler(enabled = backStack.size > 1) {
-        popBack()
+    // Standard Android TV Back behavior:
+    // 1. Sub-route (Detail, Player, etc.) -> pop back to previous screen
+    // 2. Top-level screen while content is focused -> jump straight to Left Rail (no mashing LEFT 15x!)
+    // 3. Top-level screen while already inside Left Rail (not Home) -> return to Home
+    // 4. Home while inside Left Rail -> let system exit app
+    val shouldInterceptBack = backStack.size > 1 ||
+        (!currentRoute.isImmersiveFullScreen() && (!railHasFocus || currentRoute !is KinoRoute.Home))
+
+    BackHandler(enabled = shouldInterceptBack) {
+        when {
+            backStack.size > 1 -> popBack()
+            !railHasFocus -> runCatching { railFocusRequester.requestFocus() }
+            currentRoute !is KinoRoute.Home -> navigateTo(KinoRoute.Home, replaceRoot = true)
+        }
     }
 
-    Row(modifier = Modifier.fillMaxSize().background(KinoPalette.Canvas)) {
-        if (!currentRoute.isImmersiveFullScreen()) {
-            KinoCollapsibleNavRail(
-                libraries = homeFeed?.libraries.orEmpty(),
-                activeDestinationId = currentRoute.railDestinationId(),
-                username = session.username,
-                nowPlayingTrackTitle = musicState.currentTrack?.name,
-                onSelectSearch = { navigateTo(KinoRoute.Search, replaceRoot = true) },
-                onSelectHome = { navigateTo(KinoRoute.Home, replaceRoot = true) },
-                onSelectLibrary = { lib ->
-                    if (lib.collectionType.equals("livetv", ignoreCase = true)) {
-                        navigateTo(KinoRoute.LiveTv, replaceRoot = true)
-                    } else {
-                        navigateTo(
-                            KinoRoute.Library(
-                                libraryId = lib.id,
-                                title = lib.name,
-                                collectionType = lib.collectionType
-                            ),
-                            replaceRoot = true
-                        )
-                    }
-                },
-                onSelectNowPlaying = { navigateTo(KinoRoute.MusicNowPlaying) },
-                onSelectSettings = { navigateTo(KinoRoute.Settings, replaceRoot = true) }
-            )
-        }
+    val showRail = !currentRoute.isImmersiveFullScreen()
 
-        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+    // Overlay Box layout: expanding the rail NEVER resizes or re-measures the content pane!
+    Box(modifier = Modifier.fillMaxSize().background(KinoPalette.Canvas)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = if (showRail) KinoMetrics.RailCollapsedWidth else androidx.compose.ui.unit.Dp(0f))
+                .focusRequester(contentFocusRequester)
+                .focusRestorer()
+                .focusGroup()
+        ) {
             when (val route = currentRoute) {
                 is KinoRoute.Home -> HomeScreen(
                     session = session,
@@ -303,6 +317,50 @@ fun KinoApp(app: KinoApplication) {
                     }
                 )
             }
+        }
+
+        // Subtle scrim behind expanded rail overlay
+        if (showRail && railHasFocus) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(1f)
+                    .background(Color.Black.copy(alpha = 0.52f))
+            )
+        }
+
+        if (showRail) {
+            KinoCollapsibleNavRail(
+                libraries = homeFeed?.libraries.orEmpty(),
+                activeDestinationId = currentRoute.railDestinationId(),
+                username = session.username,
+                nowPlayingTrackTitle = musicState.currentTrack?.name,
+                expanded = railHasFocus,
+                onRailFocusChanged = { railHasFocus = it },
+                railFocusRequester = railFocusRequester,
+                contentFocusRequester = contentFocusRequester,
+                onSelectSearch = { navigateTo(KinoRoute.Search, replaceRoot = true) },
+                onSelectHome = { navigateTo(KinoRoute.Home, replaceRoot = true) },
+                onSelectLibrary = { lib ->
+                    if (lib.collectionType.equals("livetv", ignoreCase = true)) {
+                        navigateTo(KinoRoute.LiveTv, replaceRoot = true)
+                    } else {
+                        navigateTo(
+                            KinoRoute.Library(
+                                libraryId = lib.id,
+                                title = lib.name,
+                                collectionType = lib.collectionType
+                            ),
+                            replaceRoot = true
+                        )
+                    }
+                },
+                onSelectNowPlaying = { navigateTo(KinoRoute.MusicNowPlaying) },
+                onSelectSettings = { navigateTo(KinoRoute.Settings, replaceRoot = true) },
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .zIndex(2f)
+            )
         }
     }
 }

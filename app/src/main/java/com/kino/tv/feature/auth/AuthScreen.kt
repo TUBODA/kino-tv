@@ -39,8 +39,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -479,57 +482,63 @@ fun AuthScreen(
     }
 }
 
+@OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class)
 @Composable
 private fun SelectableServerRow(
     title: String,
     subtitle: String,
     onClick: () -> Unit
 ) {
-    var focused by remember { mutableStateOf(false) }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (focused) KinoPalette.FocusSurface else KinoPalette.Surface1)
-            .border(1.dp, if (focused) KinoPalette.FocusSurface else KinoPalette.Hairline, RoundedCornerShape(8.dp))
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick)
-            .focusable()
-            .padding(horizontal = 14.dp, vertical = 12.dp)
+    com.kino.tv.core.designsystem.components.KinoTvSurface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(8.dp),
+        containerColor = KinoPalette.Surface1,
+        focusedContainerColor = KinoPalette.FocusSurface,
+        contentColor = KinoPalette.InkPrimary,
+        focusedContentColor = KinoPalette.OnFocusSurface,
+        borderColor = KinoPalette.Hairline,
+        focusedBorderColor = KinoPalette.FocusSurface,
+        borderWidth = 1.dp,
+        focusedBorderWidth = 2.dp,
+        focusedScale = 1.02f
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
+        val fg = androidx.tv.material3.LocalContentColor.current
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(if (focused) KinoPalette.OnFocusSurface.copy(alpha = 0.12f) else KinoPalette.Surface2)
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Dns,
-                contentDescription = null,
-                tint = if (focused) KinoPalette.OnFocusSurface else KinoPalette.Brass,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = KinoTheme.typography.titleCard.copy(
-                    color = if (focused) KinoPalette.OnFocusSurface else KinoPalette.InkPrimary
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                style = KinoTheme.typography.techSpec.copy(
-                    color = if (focused) KinoPalette.OnFocusSurface.copy(alpha = 0.7f) else KinoPalette.InkMuted
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(fg.copy(alpha = 0.12f))
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Dns,
+                    contentDescription = null,
+                    tint = if (fg == KinoPalette.OnFocusSurface) fg else KinoPalette.Brass,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = KinoTheme.typography.titleCard.copy(color = fg),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = KinoTheme.typography.techSpec.copy(color = fg.copy(alpha = 0.72f)),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -543,6 +552,7 @@ fun KinoTextField(
     isPassword: Boolean = false
 ) {
     var focused by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
     Box(
         contentAlignment = Alignment.CenterStart,
         modifier = modifier
@@ -572,7 +582,22 @@ fun KinoTextField(
             textStyle = KinoTheme.typography.bodyOverview.copy(color = KinoPalette.InkPrimary),
             cursorBrush = SolidColor(KinoPalette.Brass),
             visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .onPreviewKeyEvent { ev ->
+                    if (ev.nativeKeyEvent.action != android.view.KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
+                    when (ev.nativeKeyEvent.keyCode) {
+                        android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            focusManager.moveFocus(FocusDirection.Down)
+                            true
+                        }
+                        android.view.KeyEvent.KEYCODE_DPAD_UP -> {
+                            focusManager.moveFocus(FocusDirection.Up)
+                            true
+                        }
+                        else -> false
+                    }
+                }
         )
     }
 }

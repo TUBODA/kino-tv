@@ -59,8 +59,8 @@ import com.kino.tv.core.designsystem.components.KinoFilterChip
 import com.kino.tv.core.designsystem.components.KinoPillButton
 import com.kino.tv.core.designsystem.components.KinoPosterCard
 import com.kino.tv.core.designsystem.components.KinoSquareCard
+import com.kino.tv.core.designsystem.components.KinoTvSurface
 import com.kino.tv.core.designsystem.components.KinoWideCard
-import com.kino.tv.core.designsystem.components.ProvideCinemaScrollAnchor
 import com.kino.tv.core.designsystem.components.TechBadgeRow
 import com.kino.tv.core.designsystem.theme.KinoMetrics
 import com.kino.tv.core.designsystem.theme.KinoPalette
@@ -129,23 +129,22 @@ fun DetailScreen(
 
     val loaded = bundle ?: return
     val item = loaded.item
-    val backdropUrl = repository.resolveImageUrl(session, item, "Backdrop", 1600)
-    val logoUrl = repository.resolveImageUrl(session, item, "Logo", 640)
+    val backdropUrl = remember(item.id) { repository.resolveImageUrl(session, item, "Backdrop", 960) }
+    val logoUrl = remember(item.id) { repository.resolveImageUrl(session, item, "Logo", 540) }
     val techBadges = remember(item.id) { MediaFilterEngine.extractTechSpecs(item) }
 
     Box(modifier = Modifier.fillMaxSize().background(KinoPalette.Canvas)) {
         KinoAmbientBackdrop(
             imageUrl = backdropUrl,
             blurHash = item.backdropBlurHash ?: item.primaryBlurHash,
-            modifier = Modifier.fillMaxWidth().height(460.dp).align(Alignment.TopCenter)
+            modifier = Modifier.fillMaxWidth().height(440.dp).align(Alignment.TopCenter)
         )
 
-        ProvideCinemaScrollAnchor(anchorFraction = 0.08f) {
-            LazyColumn(
-                contentPadding = PaddingValues(bottom = 56.dp),
-                verticalArrangement = Arrangement.spacedBy(28.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
+        LazyColumn(
+            contentPadding = PaddingValues(bottom = 56.dp),
+            verticalArrangement = Arrangement.spacedBy(28.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
                 // Hero Metadata + Actions Block
                 item(key = "detail_hero") {
                     Column(
@@ -507,10 +506,10 @@ fun DetailScreen(
                     }
                 }
             }
-        }
     }
 }
 
+@OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class)
 @Composable
 private fun TrackListRow(
     index: Int,
@@ -519,125 +518,125 @@ private fun TrackListRow(
     duration: String,
     onClick: () -> Unit
 ) {
-    var focused by remember { mutableStateOf(false) }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth(0.75f)
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (focused) KinoPalette.FocusSurface else KinoPalette.Surface1.copy(alpha = 0.72f))
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick)
-            .focusable()
-            .padding(horizontal = 18.dp, vertical = 13.dp)
+    KinoTvSurface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(0.75f),
+        shape = RoundedCornerShape(8.dp),
+        containerColor = KinoPalette.Surface1.copy(alpha = 0.8f),
+        focusedContainerColor = KinoPalette.FocusSurface,
+        contentColor = KinoPalette.InkPrimary,
+        focusedContentColor = KinoPalette.OnFocusSurface,
+        borderColor = Color.Transparent,
+        focusedBorderColor = KinoPalette.FocusSurface,
+        borderWidth = 0.dp,
+        focusedBorderWidth = 2.dp,
+        focusedScale = 1.015f
     ) {
-        Text(
-            text = "%02d".format(index),
-            style = KinoTheme.typography.techSpec.copy(
-                color = if (focused) KinoPalette.OnFocusSurface else KinoPalette.Brass
-            ),
-            modifier = Modifier.width(34.dp)
-        )
-        Column(modifier = Modifier.weight(1f)) {
+        val fg = androidx.tv.material3.LocalContentColor.current
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 13.dp)
+        ) {
             Text(
-                text = title,
-                style = KinoTheme.typography.titleCard.copy(
-                    color = if (focused) KinoPalette.OnFocusSurface else KinoPalette.InkPrimary
+                text = "%02d".format(index),
+                style = KinoTheme.typography.techSpec.copy(
+                    color = if (fg == KinoPalette.OnFocusSurface) fg else KinoPalette.Brass
                 ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                modifier = Modifier.width(34.dp)
             )
-            if (artist.isNotBlank()) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = artist,
-                    style = KinoTheme.typography.metaLine.copy(
-                        fontSize = 12.sp,
-                        color = if (focused) KinoPalette.OnFocusSurface.copy(alpha = 0.72f) else KinoPalette.InkMuted
-                    ),
-                    maxLines = 1
+                    text = title,
+                    style = KinoTheme.typography.titleCard.copy(color = fg),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                if (artist.isNotBlank()) {
+                    Text(
+                        text = artist,
+                        style = KinoTheme.typography.metaLine.copy(
+                            fontSize = 12.sp,
+                            color = fg.copy(alpha = 0.72f)
+                        ),
+                        maxLines = 1
+                    )
+                }
             }
-        }
-        Text(
-            text = duration,
-            style = KinoTheme.typography.techSpec.copy(
-                color = if (focused) KinoPalette.OnFocusSurface else KinoPalette.InkSecondary
+            Text(
+                text = duration,
+                style = KinoTheme.typography.techSpec.copy(color = fg.copy(alpha = 0.85f))
             )
-        )
+        }
     }
 }
 
+@OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class)
 @Composable
 private fun PersonPortraitChip(
     person: BaseItemPerson,
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val initials = person.name.split(" ")
-        .filter { it.isNotBlank() }
-        .take(2)
-        .joinToString("") { it.first().uppercase() }
+    val initials = remember(person.name) {
+        person.name.split(" ")
+            .filter { it.isNotBlank() }
+            .take(2)
+            .joinToString("") { it.first().uppercase() }
+    }
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                when {
-                    focused -> KinoPalette.FocusSurface
-                    selected -> KinoPalette.BrassWash
-                    else -> KinoPalette.Surface1
-                }
-            )
-            .border(
-                1.dp,
-                when {
-                    focused -> KinoPalette.FocusSurface
-                    selected -> KinoPalette.BrassBorder
-                    else -> KinoPalette.Hairline
-                },
-                RoundedCornerShape(10.dp)
-            )
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick)
-            .focusable()
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+    KinoTvSurface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        containerColor = if (selected) KinoPalette.BrassWash else KinoPalette.Surface1,
+        focusedContainerColor = KinoPalette.FocusSurface,
+        contentColor = KinoPalette.InkPrimary,
+        focusedContentColor = KinoPalette.OnFocusSurface,
+        borderColor = if (selected) KinoPalette.BrassBorder else KinoPalette.Hairline,
+        focusedBorderColor = KinoPalette.FocusSurface,
+        borderWidth = 1.dp,
+        focusedBorderWidth = 2.dp,
+        focusedScale = 1.03f
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(if (focused) KinoPalette.OnFocusSurface.copy(alpha = 0.12f) else KinoPalette.Surface2)
+        val fg = androidx.tv.material3.LocalContentColor.current
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
-            Text(
-                text = initials.ifBlank { "?" },
-                style = KinoTheme.typography.titleCard.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (focused) KinoPalette.OnFocusSurface else KinoPalette.Brass
-                )
-            )
-        }
-        Spacer(Modifier.width(12.dp))
-        Column {
-            Text(
-                text = person.name,
-                style = KinoTheme.typography.titleCard.copy(
-                    color = if (focused) KinoPalette.OnFocusSurface else KinoPalette.InkPrimary
-                ),
-                maxLines = 1
-            )
-            val roleLabel = person.role?.takeIf { it.isNotBlank() } ?: person.type
-            if (roleLabel.isNotBlank()) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(fg.copy(alpha = 0.12f))
+            ) {
                 Text(
-                    text = roleLabel,
-                    style = KinoTheme.typography.metaLine.copy(
-                        fontSize = 12.sp,
-                        color = if (focused) KinoPalette.OnFocusSurface.copy(alpha = 0.7f) else KinoPalette.InkMuted
-                    ),
+                    text = initials.ifBlank { "?" },
+                    style = KinoTheme.typography.titleCard.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (fg == KinoPalette.OnFocusSurface) fg else KinoPalette.Brass
+                    )
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column {
+                Text(
+                    text = person.name,
+                    style = KinoTheme.typography.titleCard.copy(color = fg),
                     maxLines = 1
                 )
+                val roleLabel = person.role?.takeIf { it.isNotBlank() } ?: person.type
+                if (roleLabel.isNotBlank()) {
+                    Text(
+                        text = roleLabel,
+                        style = KinoTheme.typography.metaLine.copy(
+                            fontSize = 12.sp,
+                            color = fg.copy(alpha = 0.72f)
+                        ),
+                        maxLines = 1
+                    )
+                }
             }
         }
     }

@@ -176,6 +176,7 @@ class MusicPlayerController(
  * Left: Crisp 1:1 album cover + track metadata + minimalist transport bar.
  * Right: Live synced Jellyfin lyrics OR focusable Queue panel.
  */
+@OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class)
 @Composable
 fun MusicNowPlayingScreen(
     session: KinoSession,
@@ -385,60 +386,56 @@ fun MusicNowPlayingScreen(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         itemsIndexed(state.queue, key = { idx, t -> "${idx}_${t.id}" }) { idx, qTrack ->
-                            var focused by remember { mutableStateOf(false) }
                             val current = idx == state.currentIndex
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(
-                                        when {
-                                            focused -> KinoPalette.FocusSurface
-                                            current -> KinoPalette.BrassWash
-                                            else -> KinoPalette.Surface1.copy(alpha = 0.72f)
-                                        }
-                                    )
-                                    .onFocusChanged { focused = it.isFocused }
-                                    .clickable { controller.jumpTo(idx) }
-                                    .focusable()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                            com.kino.tv.core.designsystem.components.KinoTvSurface(
+                                onClick = { controller.jumpTo(idx) },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(8.dp),
+                                containerColor = if (current) KinoPalette.BrassWash else KinoPalette.Surface1.copy(alpha = 0.78f),
+                                focusedContainerColor = KinoPalette.FocusSurface,
+                                contentColor = KinoPalette.InkPrimary,
+                                focusedContentColor = KinoPalette.OnFocusSurface,
+                                borderColor = if (current) KinoPalette.BrassBorder else androidx.compose.ui.graphics.Color.Transparent,
+                                focusedBorderColor = KinoPalette.FocusSurface,
+                                borderWidth = 1.dp,
+                                focusedBorderWidth = 2.dp,
+                                focusedScale = 1.015f
                             ) {
-                                Text(
-                                    text = "%02d".format(idx + 1),
-                                    style = KinoTheme.typography.techSpec.copy(
-                                        color = when {
-                                            focused -> KinoPalette.OnFocusSurface
-                                            current -> KinoPalette.Brass
-                                            else -> KinoPalette.InkMuted
-                                        }
-                                    ),
-                                    modifier = Modifier.width(34.dp)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
+                                val fg = androidx.tv.material3.LocalContentColor.current
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                                ) {
                                     Text(
-                                        text = qTrack.name,
-                                        style = KinoTheme.typography.titleCard.copy(
-                                            color = if (focused) KinoPalette.OnFocusSurface else KinoPalette.InkPrimary
+                                        text = "%02d".format(idx + 1),
+                                        style = KinoTheme.typography.techSpec.copy(
+                                            color = if (fg == KinoPalette.OnFocusSurface) fg else if (current) KinoPalette.Brass else KinoPalette.InkMuted
                                         ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        modifier = Modifier.width(34.dp)
                                     )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = qTrack.name,
+                                            style = KinoTheme.typography.titleCard.copy(color = fg),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = qTrack.artists.joinToString(", ").ifBlank { qTrack.albumArtist.orEmpty() },
+                                            style = KinoTheme.typography.metaLine.copy(
+                                                fontSize = 12.sp,
+                                                color = fg.copy(alpha = 0.72f)
+                                            ),
+                                            maxLines = 1
+                                        )
+                                    }
                                     Text(
-                                        text = qTrack.artists.joinToString(", ").ifBlank { qTrack.albumArtist.orEmpty() },
-                                        style = KinoTheme.typography.metaLine.copy(
-                                            fontSize = 12.sp,
-                                            color = if (focused) KinoPalette.OnFocusSurface.copy(alpha = 0.7f) else KinoPalette.InkMuted
-                                        ),
-                                        maxLines = 1
+                                        text = TicksConverter.formatClockMs(TicksConverter.ticksToMs(qTrack.runTimeTicks)),
+                                        style = KinoTheme.typography.techSpec.copy(color = fg.copy(alpha = 0.85f))
                                     )
                                 }
-                                Text(
-                                    text = TicksConverter.formatClockMs(TicksConverter.ticksToMs(qTrack.runTimeTicks)),
-                                    style = KinoTheme.typography.techSpec.copy(
-                                        color = if (focused) KinoPalette.OnFocusSurface else KinoPalette.InkSecondary
-                                    )
-                                )
                             }
                         }
                     }

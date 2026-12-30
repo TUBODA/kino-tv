@@ -18,9 +18,9 @@ Client Android TV natif écrit en **Kotlin + Jetpack Compose for TV + Media3 Exo
 # Tests unitaires et intégration (MockWebServer)
 ./gradlew testDebugUnitTest
 
-# Générer l'APK Android TV
-./gradlew assembleDebug
+# Générer l'APK Android TV Release optimisé R8 (recommandé pour Fire TV Stick / Android TV)
+./gradlew assembleRelease
 
 # Installer via ADB sur Shield / Google TV / Fire TV / Android TV
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/release/app-release.apk
 ```
