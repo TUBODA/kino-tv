@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <!-- Projection Room obsidian plate -->
+    <path
+        android:fillColor="#0B0C0E"
+        android:pathData="M0,0h320v180h-320z" />
+    <!-- Subtle architectural frame border -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M14,14h292v152h-292z"
+        android:strokeWidth="1"
+        android:strokeColor="#23262E" />
+    <!-- Cinema aperture mark (clean brass + alabaster geometry, zero slop) -->
+    <path
+        android:fillColor="#E2B76A"
+        android:pathData="M78,62h4v56h-4z" />
+    <path
+        android:fillColor="#F4F2ED"
+        android:pathData="M90,62h10v24l24,-24h13l-26,26l28,30h-14l-25,-27v27h-10z" />
+    <!-- I -->
+    <path
+        android:fillColor="#F4F2ED"
+        android:pathData="M148,62h10v56h-10z" />
+    <!-- N -->
+    <path
+        android:fillColor="#F4F2ED"
+        android:pathData="M170,62h10l26,38v-38h10v56h-10l-26,-38v38h-10z" />
+    <!-- O (cinema aperture ring) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M248,90m-23,0a23,23 0,1 1,46 0a23,23 0,1 1,-46 0"
+        android:strokeWidth="9"
+        android:strokeColor="#F4F2ED" />
+    <path
+        android:fillColor="#E2B76A"
+        android:pathData="M248,90m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+</vector>
